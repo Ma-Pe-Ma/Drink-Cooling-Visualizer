@@ -22,7 +22,6 @@ add_executable(DrinkCoolingVisualizer
 	"src/dcv/Windowing.cpp"
 	"src/dcv/Drawer.cpp"
 	
-	"src/submodules/glad.c"
 	"src/submodules/imgui/backends/imgui_impl_opengl3.cpp"
 	"src/submodules/imgui/backends/imgui_impl_glfw.cpp"
 	"src/submodules/imgui/imgui.cpp"
@@ -45,24 +44,27 @@ target_include_directories(DrinkCoolingVisualizer PRIVATE
 )
 
 if(EMSCRIPTEN)
-	# generate html file
-	set(CMAKE_EXECUTABLE_SUFFIX ".html")
-	
-	# configure opengl context + pthreads link options
-	set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -sLLD_REPORT_UNDEFINED\
-		-s USE_GLFW=3 -sMAX_WEBGL_VERSION=2 -sMIN_WEBGL_VERSION=2 \
-		-pthread -s USE_PTHREADS=1 -sPTHREAD_POOL_SIZE=6 -sALLOW_MEMORY_GROWTH"
-	)
+	file(GLOB ASSET_FILES "${CMAKE_SOURCE_DIR}/assets/*")
 
-	# add resource files to build
-	set_target_properties(DrinkCoolingVisualizer
-		PROPERTIES LINK_FLAGS "--preload-file ${CMAKE_SOURCE_DIR}/assets@/assets/ \
-							   --preload-file ${CMAKE_SOURCE_DIR}/src/submodules/imgui/misc/fonts/Roboto-Medium.ttf@/assets/Roboto-Medium.ttf \
-	")
+	set_target_properties(DrinkCoolingVisualizer PROPERTIES 
+		SUFFIX ".html" # generate HTML
+		LINK_FLAGS "--preload-file ${CMAKE_SOURCE_DIR}/assets@/assets/ \
+					--preload-file ${CMAKE_SOURCE_DIR}/src/submodules/imgui/misc/fonts/Roboto-Medium.ttf@/assets/Roboto-Medium.ttf " # add resource files to build
+		LINK_DEPENDS "${ASSET_FILES}" # rebuild if an asset is changed
+	)
 	
 	# add compile options
-	target_compile_options(DrinkCoolingVisualizer
-		PUBLIC "-pthread;-sUSE_PTHREADS=1;-sPTHREAD_POOL_SIZE=10;-sALLOW_MEMORY_GROWTH=1;"	
+	target_compile_options(DrinkCoolingVisualizer PUBLIC 
+		"-pthread;"
+		"--use-port=contrib.glfw3"
+	)
+
+	target_link_options(DrinkCoolingVisualizer PUBLIC
+		"-pthread;"
+		"--use-port=contrib.glfw3"
+		"-sLLD_REPORT_UNDEFINED;"
+		"-sUSE_GLFW=3;-sMAX_WEBGL_VERSION=2;-sMIN_WEBGL_VERSION=2;"
+		"-sPTHREAD_POOL_SIZE=6;-sALLOW_MEMORY_GROWTH;"
 	)
 else()
 	# copy font to resources folder
@@ -74,6 +76,10 @@ else()
 	# link libraries with the app
 	target_link_libraries(DrinkCoolingVisualizer PRIVATE
 		glfw
+	)
+
+	target_sources(DrinkCoolingVisualizer PRIVATE
+		"src/submodules/glad.c"
 	)
 endif()
 
@@ -87,30 +93,20 @@ if (WIN32)
 
 	# Release mode
 	if (CMAKE_BUILD_TYPE STREQUAL "Release")
-		# Hide Console Window method 1 - not working as cmake appends /SUBSYSTEM:CONSOLE to CMAKE_EXE_LINKER_FLAGS after running current CMakeLists.txt
-#		set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup")
-
-		# Hide Console Window method 2 - no effect, the cause is probably is the same as in method 1
-#		target_link_options(DrinkCoolingVisualizer
-#			PUBLIC "${CMAKE_EXE_LINKER_FLAGS} /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup"
-#		)
-
-		# Hide Console Window method 3 - working
-		set_target_properties(DrinkCoolingVisualizer
-			PROPERTIES LINK_FLAGS_RELEASE "/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup"
-		)
-
-		# runtime libraries, earlier they were necessary
-		#target_link_libraries(DrinkCoolingVisualizer PRIVATE
-			#msvcmrt	
-			#msvcrt			
+		# Hide Console Window method 1
+		#target_link_options(DrinkCoolingVisualizer PUBLIC 
+		#	"/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup"
 		#)
 
+		# Hide Console Window method 2
+		set_target_properties(DrinkCoolingVisualizer PROPERTIES 
+			LINK_FLAGS_RELEASE "/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup"
+		)
 	# Debug mode
 	else()
 		# show console window
-		set_target_properties(DrinkCoolingVisualizer
-			PROPERTIES LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
+		set_target_properties(DrinkCoolingVisualizer PROPERTIES 
+			LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
 		)
 	endif()
 endif()
@@ -127,6 +123,6 @@ if(EMSCRIPTEN)
         DESTINATION ".")
 elseif(WIN32 OR UNIX)
 	install(TARGETS DrinkCoolingVisualizer COMPONENT dcv RUNTIME DESTINATION ".")
-	install(DIRECTORY "assets" COMPONENT dcv DESTINATION "." PATTERN "*.rc" EXCLUDE PATTERN "*.ico" EXCLUDE)
+	install(DIRECTORY "assets" COMPONENT dcv DESTINATION "." PATTERN "*.rc" EXCLUDE PATTERN "*.ico" EXCLUDE PATTERN "DrinkCoolingVisualizer.png" EXCLUDE)
 	install(FILES "ReadMe.md" "LICENSE.md" COMPONENT dcv DESTINATION ".")
 endif()
