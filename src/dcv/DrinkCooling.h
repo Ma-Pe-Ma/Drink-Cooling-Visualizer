@@ -27,15 +27,16 @@
 
 #define INITIAL_TEMPERATURE 24
 #define ENVIRONMENT_TEMPERATURE 4
+#define TARGET_TEMPERATURE 8
 
 #define TIME_STEP 0.1
 #define TARGET_TIME_SPAN 60
-#define SNAPSHOT_DELTA_TIME 5
+#define SNAPSHOT_DELTA_TIME 60
 
 #define HEAT_CAPACITY 4184 
 #define DENSITY 1000
 #define HEAT_CONDUCTIVITY 0.5918
-#define HEAT_TRANSFER_COEFFICIENT 5.0
+#define HEAT_TRANSFER_COEFFICIENT 10.0
 
 class DrinkCooling {
 private:
@@ -48,7 +49,7 @@ private:
 	int endType = 0;
 
 	GeometricProperties geometricProperties = GeometricProperties({ RADIUS_LENGTH, AXIS_LENGTH, RADIUS_SECTION_NR, AXIS_SECTION_NR, SECTION_ANGLE });
-	ProcessProperties processProperties = ProcessProperties(INITIAL_TEMPERATURE, ENVIRONMENT_TEMPERATURE, TARGET_TIME_SPAN, SNAPSHOT_DELTA_TIME, TIME_STEP);
+	ProcessProperties processProperties = ProcessProperties(INITIAL_TEMPERATURE, ENVIRONMENT_TEMPERATURE, TARGET_TEMPERATURE, TARGET_TIME_SPAN, SNAPSHOT_DELTA_TIME, TIME_STEP);
 	MaterialProperties materialProperties = MaterialProperties(HEAT_CAPACITY, DENSITY, HEAT_CONDUCTIVITY, HEAT_TRANSFER_COEFFICIENT);
 	
 	//Calculating calculating = Calculating(&endType, &geometricProperties, &processProperties, &materialProperties, &snapshots);	

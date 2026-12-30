@@ -25,7 +25,7 @@ class Calculating {
 
 	void calculateTimeSpan();
 	void calculateTargetTemperature();
-	void calculateTimeStep();
+	void calculateTimeStep(double timeStep);
 	float getAverageTemperature(float**);
 
 	std::shared_ptr<std::vector<std::shared_ptr<Snapshot>>> snapshots;

@@ -1,9 +1,9 @@
 #include "ProcessProperties.h"
 
-ProcessProperties::ProcessProperties(float initialTemperature, float environmentTemperature, int targetTimeSpan, int snapshotDeltaTime, float timeStep) {
+ProcessProperties::ProcessProperties(float initialTemperature, float environmentTemperature, float targetTemperature, int targetTimeSpan, int snapshotDeltaTime, float timeStep) {
 	this->initialTemperature = initialTemperature;
 	this->environmentTemperature = environmentTemperature;
-	this->targetTemperature = environmentTemperature + 0.5f;
+	this->targetTemperature = targetTemperature;
 	
 	this->targetTimeSpan = targetTimeSpan;
 	this->snapshotDeltaTime = snapshotDeltaTime;

@@ -18,7 +18,7 @@ class ProcessProperties {
 
 	int colorIndex = 0;
 public:
-	ProcessProperties(float, float, int, int, float);
+	ProcessProperties(float, float, float, int, int, float);
 	void update();
 
 	void setTimeStep(float timeStep) {

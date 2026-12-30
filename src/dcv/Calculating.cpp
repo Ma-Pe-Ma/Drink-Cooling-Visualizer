@@ -1,8 +1,12 @@
 #include "Calculating.h"
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 
 #include "Snapshot.h"
+
+//tolerance for comparing accumulated times [s]
+#define TIME_TOLERANCE 1e-3
 
 void Calculating::initialize(int* endType, GeometricProperties* geometricProperties, ProcessProperties* processProperties, MaterialProperties* materialProperties, std::shared_ptr<std::vector<std::shared_ptr<Snapshot>>> snapshots) {
 	this->endType = endType;
@@ -108,19 +112,19 @@ void Calculating::calculate() {
 void Calculating::calculateTargetTemperature() {
 	unsigned int currentTickNumber = 1;
 
-	float timeStep = *processProperties->getTimeStepPointer(); 
+	double timeStep = *processProperties->getTimeStepPointer();
 	int snapshotDeltaTime = *processProperties->getSnapshotIntervalPointer();
 	float targetTemperature = *processProperties->getTargetTemperaturePointer();
 
-	float lastSnapshotTime = 0;
+	double lastSnapshotTime = 0;
 
 	while (runProcess.load()) {
-		float currentTime = currentTickNumber++ * timeStep;
+		double currentTime = currentTickNumber++ * timeStep;
 		unsigned int ellapsedSecs = round(currentTime);
 
-		calculateTimeStep();
+		calculateTimeStep(timeStep);
 
-		if (currentTime - lastSnapshotTime >= snapshotDeltaTime) {
+		if (currentTime - lastSnapshotTime >= snapshotDeltaTime - TIME_TOLERANCE) {
 			float averageTemp = getAverageTemperature(previousHeatMap);
 			//std::cout << "averageTemp: " << averageTemp << ", target: " << targetTemperature << std::endl;
 
@@ -143,30 +147,35 @@ void Calculating::calculateTargetTemperature() {
 void Calculating::calculateTimeSpan() {
 	//std::cout << "Calculating time span!" << std::endl;
 
-	float timeStep = *processProperties->getTimeStepPointer();
-	float targetTimeSpan = *processProperties->getTargetTimeSpanPointer() * 60;
+	double timeStep = *processProperties->getTimeStepPointer();
+	double targetTimeSpan = *processProperties->getTargetTimeSpanPointer() * 60.0;
 	int snapshotDeltaTime = *processProperties->getSnapshotIntervalPointer();
 
-	unsigned int timeticks = targetTimeSpan / timeStep;
+	//the last step is shortened if the time span is not a multiple of the time step
+	int timeticks = (int) std::ceil((targetTimeSpan - TIME_TOLERANCE) / timeStep);
 
-	float lastSnapshotTime = 0;
+	double previousTime = 0;
+	double lastSnapshotTime = 0;
 
 	//std::cout << "Time ticks: " << timeticks << std::endl;
 	
-	for (int t = 1; t < (timeticks + 1) && runProcess.load(); t++) {
-		float currentTime = t * timeStep;
+	for (int t = 1; t <= timeticks && runProcess.load(); t++) {
+		bool isLastStep = t == timeticks;
+		double currentTime = isLastStep ? targetTimeSpan : t * timeStep;
 
 		unsigned int ellapsedSecs = round(currentTime);
 
-		calculateTimeStep();
+		calculateTimeStep(currentTime - previousTime);
+		previousTime = currentTime;
 
-		if (currentTime - lastSnapshotTime >= snapshotDeltaTime) {
+		//the final state is always stored
+		if (isLastStep || currentTime - lastSnapshotTime >= snapshotDeltaTime - TIME_TOLERANCE) {
 			//std::cout << "currentTime: " << currentTime << ", ellapsedSecs: " << ellapsedSecs << std::endl;
 			float averageTemp = getAverageTemperature(previousHeatMap);
 
 			snapshots->push_back(std::make_shared<Snapshot>(previousHeatMap, averageTemp, *processProperties->getInitialTemperaturePointer(), *processProperties->getEnvironmentTemperaturePointer(), ellapsedSecs, geometricProperties, *processProperties->getColorIndexPointer()));
 
-			if (currentTime >= targetTimeSpan) {
+			if (isLastStep) {
 				processProperties->setResultTemperature(averageTemp);
 				break;
 			}
@@ -187,65 +196,88 @@ void Calculating::stop() {
 	}
 }
 
-void Calculating::calculateTimeStep() {
-	float transferConstant = materialProperties->getTransferConstant();
-	float conductionConstant = materialProperties->getConductionConstant();
-	float environmentTemperature = *processProperties->getEnvironmentTemperaturePointer();
+//Explicit finite volume step: every node owns a ring shaped cell whose faces are halfway between the neighbouring nodes.
+//The heat leaving a cell always enters its neighbour, so energy is only exchanged with the environment at the surface.
+void Calculating::calculateTimeStep(double timeStep) {
+	const double transferConstant = materialProperties->getTransferConstant();
+	const double conductionConstant = materialProperties->getConductionConstant();
+	const double environmentTemperature = *processProperties->getEnvironmentTemperaturePointer();
 
-	float* radiusSectionLengths = geometricProperties->getRadiusSectionsPointer();
-	float* axisSectionLengths = geometricProperties->getAxisSectionsPointer();
+	const float* radiusPoints = geometricProperties->getRadiusPointsPointer();
+	const float* radiusSectionLengths = geometricProperties->getRadiusSectionsPointer();
+	const float* axisSectionLengths = geometricProperties->getAxisSectionsPointer();
 
-	float* radiusPoints = geometricProperties->getRadiusPointsPointer();
-	float* axisPoints = geometricProperties->getAxisPointsPointer();
-	float* radiusFactor = geometricProperties->getRadiusFactor();
+	const int axisPointNr = geometricProperties->getAxisPointNr();
+	const int radiusPointNr = geometricProperties->getRadiusPointNr();
 
-	int axisPointNr = geometricProperties->getAxisPointNr();
-	int radiusPointNr = geometricProperties->getRadiusPointNr();
+	//the temperature field is symmetrical to the middle of the axis, only the bottom half has to be calculated
+	const int calculatedAxisPointNr = (axisPointNr + 1) / 2;
 
-	float timeStep = *processProperties->getTimeStepPointer();
+	//rates [1/s] at which a cell approaches the temperature of its neighbours (or that of the environment at the surface)
+	std::vector<double> innerRates(radiusPointNr), outerRates(radiusPointNr);
+	std::vector<double> lowerRates(calculatedAxisPointNr), upperRates(calculatedAxisPointNr);
 
+	double maxRadialRate = 0;
 	for (int i = 0; i < radiusPointNr; i++) {
-		for (int j = 0; j < axisPointNr; j++) {
-			float radComp;
+		const bool isCenter = i == 0;
+		const bool isSide = i == radiusPointNr - 1;
 
-			//transfer at the side of the cylinder
-			if (i == (radiusPointNr - 1)) {
-				//TODO: calculate properly
-				radComp = -transferConstant * (previousHeatMap[i][j] - environmentTemperature) / radiusSectionLengths[i] * timeStep;
-			}
-			//conduction inside the material
-			else {
-				radComp = conductionConstant * (previousHeatMap[i + 1][j] - previousHeatMap[i][j]) * radiusFactor[i] * timeStep;
-			}
+		const double innerRadius = isCenter ? 0.0 : (radiusPoints[i - 1] + radiusPoints[i]) / 2.0;
+		const double outerRadius = isSide ? radiusPoints[i] : (radiusPoints[i] + radiusPoints[i + 1]) / 2.0;
+		//cell volume and face areas are both divided by (2 * PI * cell height)
+		const double area = (outerRadius * outerRadius - innerRadius * innerRadius) / 2.0;
 
-			//calculating bottom part
-			if (j < axisPointNr / 2 + 1) {
-				float axisComp;
+		innerRates[i] = isCenter ? 0.0 : conductionConstant * innerRadius / (radiusSectionLengths[i - 1] * area);
+		outerRates[i] = isSide ? transferConstant * outerRadius / area : conductionConstant * outerRadius / (radiusSectionLengths[i] * area);
 
-				//transfer at the bottom of the cylinder
-				if (j == 0) {
-					axisComp = -transferConstant * (previousHeatMap[i][j] - environmentTemperature) / axisSectionLengths[0] * timeStep;
-				}
-				//conduction inside the material
-				else {
-					axisComp = conductionConstant * (previousHeatMap[i][j - 1] - previousHeatMap[i][j]) / (axisSectionLengths[j] * axisSectionLengths[j] ) * timeStep;
-
-					//middle section gets heat from both directions
-					if (j == axisPointNr / 2) {
-						axisComp *= 2;
-					}
-				}
-
-				currentHeatMap[i][j] = previousHeatMap[i][j] + radComp + axisComp;
-			}
-			//symmetrical top part
-			else {
-				currentHeatMap[i][j] = currentHeatMap[i][axisPointNr - 1 - j];
-			}
-		}
+		maxRadialRate = std::max(maxRadialRate, innerRates[i] + outerRates[i]);
 	}
 
-	std::swap(previousHeatMap, currentHeatMap);
+	double maxAxialRate = 0;
+	for (int j = 0; j < calculatedAxisPointNr; j++) {
+		const bool isBottom = j == 0;
+		const double height = isBottom ? axisSectionLengths[0] / 2.0 : (axisSectionLengths[j - 1] + axisSectionLengths[j]) / 2.0;
+
+		lowerRates[j] = isBottom ? transferConstant / height : conductionConstant / (axisSectionLengths[j - 1] * height);
+		upperRates[j] = conductionConstant / (axisSectionLengths[j] * height);
+
+		maxAxialRate = std::max(maxAxialRate, lowerRates[j] + upperRates[j]);
+	}
+
+	//the explicit scheme is only stable if (time step * rate) <= 1, so longer time steps are divided into smaller ones
+	const double requiredSubSteps = std::ceil(timeStep * (maxRadialRate + maxAxialRate));
+	const int subStepNr = std::isfinite(requiredSubSteps) ? (int) std::clamp(requiredSubSteps, 1.0, 1e9) : 1;
+	const double subTimeStep = timeStep / subStepNr;
+
+	for (int step = 0; step < subStepNr && runProcess.load(); step++) {
+		for (int i = 0; i < radiusPointNr; i++) {
+			const float* current = previousHeatMap[i];
+			const float* inner = i == 0 ? nullptr : previousHeatMap[i - 1];
+			const float* outer = i == radiusPointNr - 1 ? nullptr : previousHeatMap[i + 1];
+
+			for (int j = 0; j < calculatedAxisPointNr; j++) {
+				const double temperature = current[j];
+
+				const double innerTemperature = inner != nullptr ? inner[j] : temperature;
+				const double outerTemperature = outer != nullptr ? outer[j] : environmentTemperature;
+				const double lowerTemperature = j == 0 ? environmentTemperature : current[j - 1];
+				const double upperTemperature = current[j + 1];
+
+				const double temperatureRate = innerRates[i] * (innerTemperature - temperature)
+					+ outerRates[i] * (outerTemperature - temperature)
+					+ lowerRates[j] * (lowerTemperature - temperature)
+					+ upperRates[j] * (upperTemperature - temperature);
+
+				const float newTemperature = (float) (temperature + subTimeStep * temperatureRate);
+
+				currentHeatMap[i][j] = newTemperature;
+				//symmetrical top part
+				currentHeatMap[i][axisPointNr - 1 - j] = newTemperature;
+			}
+		}
+
+		std::swap(previousHeatMap, currentHeatMap);
+	}
 }
 
 float Calculating::getAverageTemperature(float** heatMap) {

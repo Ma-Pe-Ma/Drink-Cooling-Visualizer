@@ -1,7 +1,6 @@
 #include "GeometricProperties.h"
 #include <math.h>
 
-#define MAGIC_NUMBER sqrt(PI) 
 //#define USE_EQUAL_DISCRETE_VOLUMES
 
 GeometricProperties::GeometricProperties(GeometricParameters geometricParameters) {
@@ -26,14 +25,9 @@ void GeometricProperties::update() {
 #endif // USE_EQUAL_DISCRETE_VOLUMES
 	}
 
-	radiusSectionLengths = new float[this->geometricParameters.radiusSectionNr + 1];
+	radiusSectionLengths = new float[this->geometricParameters.radiusSectionNr];
 	for (int i = 0; i < this->geometricParameters.radiusSectionNr; i++) {
 		radiusSectionLengths[i] = radiusPoints[i + 1] - radiusPoints[i];
-	}
-
-	radiusFactor = new float[this->geometricParameters.radiusSectionNr];
-	for (int i = 0; i < this->geometricParameters.radiusSectionNr; i++) {
-		radiusFactor[i] = (2.0f / (radiusPoints[i] + radiusPoints[i + 1]) + 1.0f / radiusSectionLengths[i]) / radiusSectionLengths[i];
 	}
 
 	axisPoints = new float[axisPointNr];
@@ -48,18 +42,6 @@ void GeometricProperties::update() {
 	}
 
 	this->volume = (PI * this->geometricParameters.radiusLength * this->geometricParameters.radiusLength * this->geometricParameters.axisLength);
-
-	//TODO: special section for heat transfer at edge for cylinder surface
-#ifdef MAGIC_NUMBER
-	radiusSectionLengths[this->geometricParameters.radiusSectionNr] = axisSectionLengths[this->geometricParameters.axisSectionNr - 1] * MAGIC_NUMBER;
-#else
-	radiusSectionLengths[this->geometricParameters.radiusSectionNr] = [this]() -> float {
-		float r = radiusPoints[radiusPointNr - 1];
-		float dr = r - radiusPoints[radiusPointNr - 2];
-
-		return  dr * (1 - dr / (2 * r));
-		}();
-#endif // MAGIC_NUMBER	
 }
 
 void GeometricProperties::destroy() {
@@ -71,11 +53,6 @@ void GeometricProperties::destroy() {
 	if (radiusSectionLengths != nullptr) {
 		delete[] radiusSectionLengths;
 		radiusSectionLengths = nullptr;
-	}
-
-	if (radiusFactor != nullptr) {
-		delete[] radiusFactor;
-		radiusFactor = nullptr;
 	}
 
 	if (axisPoints != nullptr) {

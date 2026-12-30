@@ -21,7 +21,6 @@ class GeometricProperties {
 
 	float* radiusPoints = nullptr;
 	float* radiusSectionLengths = nullptr;
-	float* radiusFactor = nullptr;
 
 	float* axisPoints = nullptr;
 	float* axisSectionLengths = nullptr;
@@ -56,10 +55,6 @@ public:
 
 	float* getAxisSectionsPointer() {
 		return axisSectionLengths;
-	}
-
-	float* getRadiusFactor() {
-		return radiusFactor;
 	}
 
 	float getVolume() {
